@@ -8,39 +8,51 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # 稀疏检出仅拉取源码zip，忽略仓库损坏源码
+      # 稀疏检出拉取分卷包，注意把旧的大zip排除
       - name: Download source zip only
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
-            legado-*.zip
+            legado-内置引擎-源码包.7z.*
           sparse-checkout-cone-mode: false
 
-      # JDK17，无gradle缓存（稀疏检出不兼容缓存）
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      # 解压干净原始源码包
-      - name: Unzip clean source archive
+      # 合并 7z 分卷并解压
+      - name: Merge and unzip 7z parts
         run: |
           ls -la
-          ZIP_FILE=$(find . -name "legado-*.zip" -type f | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "❌ 未找到 legado 源码压缩包！"
-            exit 1
-          fi
-          echo "✅ 准备解压: $ZIP_FILE"
-          unzip -q -o "$ZIP_FILE"
-          rm -f "$ZIP_FILE"
+          # 1. 安装 7z 解压工具（Ubuntu最新版默认可能没带）
+          sudo apt-get update && sudo apt-get install -y p7zip-full
+          
+          # 2. 给分卷重命名去掉后面的 .zip 后缀，让 7z 能识别
+          # 比如 legado-内置引擎-源码包.7z.001.zip 变成 legado-内置引擎-源码包.7z.001
+          for f in legado-内置引擎-源码包.7z.*.zip; do
+            if [ -f "$f" ]; then
+              mv "$f" "${f%.zip}"
+            fi
+          done
+          
+          # 3. 用 7z 解压（只需指定 .001 文件，7z会自动寻找 .002, .003 等）
+          echo "✅ 开始解压 7z 分卷..."
+          7z x "legado-内置引擎-源码包.7z.001" -y
+          
+          # 4. 清理分卷包，避免占空间
+          rm -f legado-内置引擎-源码包.7z.*
+          
+          # 5. 处理解压后的目录层级（如果 7z 解压出来是个文件夹，就把里面的东西移出来）
           EXTRACTED_DIR=$(find . -maxdepth 2 -type d -name "legado-*" | grep -v "\./\.git" | head -n 1)
           if [ -n "$EXTRACTED_DIR" ] && [ "$EXTRACTED_DIR" != "." ]; then
             shopt -s dotglob
             mv "$EXTRACTED_DIR"/* ./
             rm -rf "$EXTRACTED_DIR"
           fi
+          
+          # 6. 确保 gradlew 有执行权限
           chmod +x gradlew
           ls -la
 
@@ -78,7 +90,7 @@ jobs:
           name: build-log-txt
           path: build.log
 
-      # 修复：通配匹配flavor app文件夹下所有release APK
+      # 上传 APK
       - name: Upload unsigned APK
         uses: actions/upload-artifact@v4
         with:
