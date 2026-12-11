@@ -1,4 +1,5 @@
-name: Build ReaderTTS APK
+name: Build OfflineReaderTTS APK
+
 on:
   push:
     branches: [ "main" ]
@@ -8,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # 1. 仅拉取仓库里的 zip 文件
+      # 1. 只拉取仓库根目录的 zip
       - name: Checkout ZIP only
         uses: actions/checkout@v4
         with:
@@ -18,63 +19,66 @@ jobs:
 
       # 2. JDK 17
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      # 3. 精准解压（只认 reader tts 那个包）
-      - name: Unzip source
+      # 3. 安装 Android SDK 并接受 license
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform & build-tools
         run: |
-          # 【关键修改】这里死死盯住带有 reader 或 tts 的 zip，其他的一概不要！
-          ZIP_FILE=$(find . -maxdepth 1 -iname "*reader*tts*.zip" -o -iname "*offlinereadertts*.zip" | head -n 1)
-          
+          sdkmanager "platforms;android-30" "build-tools;33.0.1"
+
+      # 4. 解压 + 自动定位真正的工程目录
+      - name: Unzip & locate project
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 \( -iname "*reader*tts*.zip" -o -iname "*offlinereadertts*.zip" \) | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
-            echo "❌ 未找到 reader tts 的源码压缩包！请确认是否已上传。"
+            echo "未找到源码包 zip"
             exit 1
           fi
-          
-          echo "✅ 准备解压: $ZIP_FILE"
+          echo "解压: $ZIP_FILE"
           unzip -q -o "$ZIP_FILE"
-          
-          # 解压完后，如果根目录有重复的，删掉那个刚解压出来的源文件防止干扰
           rm -f "$ZIP_FILE"
-          
-          chmod +x gradlew
-          echo "✅ 解压完成，根目录现状:"
-          ls -la
 
-      # 4. 移除 release 签名赋值，防止云端报错
-      - name: Remove Signing Config
-        run: |
-          find . -name "build.gradle" -o -name "build.gradle.kts" | while read -r file; do
-            sed -i -E 's/signingConfig\s*=\s*signingConfigs\.[a-zA-Z0-9_]+//g' "$file"
-            sed -i -E 's/signingConfig\s+signingConfigs\.[a-zA-Z0-9_]+//g' "$file"
-          done
+          GRADLEW=$(find . -name gradlew -type f | head -n 1)
+          if [ -z "$GRADLEW" ]; then
+            echo "未找到 gradlew"
+            exit 1
+          fi
+          PROJ_DIR=$(dirname "$GRADLEW")
+          echo "工程目录: $PROJ_DIR"
+          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
+          chmod +x "$GRADLEW"
 
-      # 5. 编译
-      - name: Build Release APK
+      # 5. 编译 Debug 版（自带签名，能直接装手机）
+      - name: Build Debug APK
         run: |
-          ./gradlew assembleRelease --parallel --build-cache 2>&1 | tee build.log
+          cd "$PROJ_DIR"
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
           EXIT_CODE=${PIPESTATUS[0]}
           if [ $EXIT_CODE -ne 0 ]; then
-            echo "❌ 编译失败，下载日志查看！"
+            echo "编译失败，请看下面的日志或下载的 build.log"
             exit $EXIT_CODE
           fi
 
-      # 6. 上传日志
+      # 6. 上传日志（失败也传）
       - name: Upload Build Log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            **/build.log
 
       # 7. 上传 APK
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: ReaderTTS-APK
+          name: OfflineReaderTTS-APK
           path: |
             **/build/outputs/apk/**/*.apk
-            **/build/outputs/apk/*.apk
