@@ -24,13 +24,18 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # 3. 安装 Android SDK 并接受 license
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK platform & build-tools
+      # 3. 用 runner 自带的 Android SDK 补装组件（不再重新下载命令行工具）
+      - name: Ensure SDK components
         run: |
-          sdkmanager "platforms;android-30" "build-tools;33.0.1"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/tools/bin"
+          SDKMANAGER=$(command -v sdkmanager 2>/dev/null || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-30" "build-tools;33.0.1" || true
+          else
+            echo "未找到 sdkmanager，使用预装 SDK 直接编译"
+          fi
 
       # 4. 解压 + 自动定位真正的工程目录
       - name: Unzip & locate project
